@@ -7,8 +7,8 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 
-from .models import Organization, OrganizationMembership,Team
-from .serializers import OrganizationSerializer,MembershipSerializer,TeamSerializer
+from .models import Organization, OrganizationMembership,Team ,TeamMembership
+from .serializers import OrganizationSerializer,MembershipSerializer,TeamSerializer,TeamMembershipSerializer,AddTeamMembershipSerializer
 
 from .permissions import HasOrganizationPermission
 
@@ -178,3 +178,53 @@ class TeamDetailView(APIView):
         team = get_object_or_404(Team,pk=team_id)
         team.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+class TeamMembershipList(APIView):
+    permission_classes = [IsAuthenticated,HasOrganizationPermission]
+    required_permission = {
+        "GET":"teams.read",
+        "POST":"teams.write",
+        "DELETE":"teams.write"
+    }
+    def get(self,request,team_id):
+        #find the team
+        # get all the memberships for that team
+        # serialize the memberships and return the response
+        team = get_object_or_404(Team,id=team_id)
+        memberships = TeamMembership.objects.filter(team = team).select_related('organization_membership__user')
+        serializer = TeamMembershipSerializer(memberships,many=True)
+        return Response(serializer.data,status=status.HTTP_200_OK)
+
+    def post(self,request,team_id):
+        #get the team id from the url
+        #validate the request data using AddTeamMembershipSerializer
+        #validate the user's organization membership and role
+        #create a new TeamMembership object and return the serialized data
+        team = get_object_or_404(Team,id=team_id)
+        serializer = AddTeamMembershipSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        membership_id = serializer.validated_data["user_id"]
+        organization_membership = get_object_or_404(OrganizationMembership,id=membership_id,organization = team.organization)
+        membership , created = TeamMembership.objects.get_or_create(
+            organization_membership = organization_membership,
+            team = team
+        )
+
+        #Handle the duplicate membership case
+        if not created:
+            return Response({"message":"User is already member of the team."},status=status.HTTP_409_CONFLICT)
+
+        #return the response as created serialized data
+        response_serializer = TeamMembershipSerializer(membership)
+        return Response(response_serializer.data,status=status.HTTP_201_CREATED)
+
+    def delete(self,request,team_id,user_id):
+        #find the team
+        team = get_object_or_404(Team,id=team_id)
+        #find the team_membership by using the foreign key relationship between TeamMembership and OrganizationMembership and the user_id
+        membership = get_object_or_404(TeamMembership,team=team,organization_membership__user_id=user_id,organization_membership__organization=team.organization)
+        #delete the membership
+        membership.delete()
+        return Response({"message": "Team member removed successfully."},status=status.HTTP_200_OK)
+        
+        

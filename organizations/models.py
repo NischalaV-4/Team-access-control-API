@@ -1,6 +1,7 @@
 from django.db import models
 from django.conf import settings
 from uuid import uuid4
+from django.core.exceptions import ValidationError
 
 # Create your models here.
 class Organization(models.Model):
@@ -51,3 +52,30 @@ class Team(models.Model):
             name='unique_teams_organization_level'
             )
         ]
+
+class TeamMembership(models.Model):
+    # to check if the user is a member of the organization before adding them to the team, we can use a foreign key to the OrganizationMembership model 
+    # instead of directly referencing the User model. This way, we can ensure that only users who are members of the organization can be added to the team.
+    # we should go with organizationmembership and team . because organizationmembership model already contains user and organization through foreign keys.
+    # this way it minimizes the "removed from the org but still on the team" problem
+    id = models.UUIDField(primary_key=True,default=uuid4,editable=False)
+    organization_membership = models.ForeignKey(OrganizationMembership,on_delete=models.CASCADE, related_name='team_memberships')
+    team = models.ForeignKey(Team,on_delete=models.CASCADE, related_name='memberships')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+        models.UniqueConstraint(
+            fields = ['organization_membership', 'team'],
+            name='unique_team_membership'
+        )
+        ]
+    def __str__(self):
+        return f"{self.organization_membership.user} - {self.team.name} ({self.organization_membership.get_role_display()})"
+
+    def clean(self):
+        if (self.organization_membership_id and self.team_id and self.organization_membership.organization_id!= self.team.organization_id
+        ):
+            raise ValidationError(
+            "User must belong to the same organization as the team."
+        )

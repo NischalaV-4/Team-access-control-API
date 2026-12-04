@@ -1,6 +1,8 @@
 from rest_framework import serializers
 
-from .models import Organization,OrganizationMembership,Team
+from accounts.models import User
+
+from .models import Organization,OrganizationMembership,Team,TeamMembership
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
@@ -38,7 +40,7 @@ class TeamSerializer(serializers.ModelSerializer):
                 name__iexact = value,
             )
 
-            # During PATCH, exclude the current team.
+            # During PATCH, exclude the current team(because we are modifying the current instance)
             if self.instance:
                 existing_teams = existing_teams.exclude(
                     pk=self.instance.pk
@@ -48,3 +50,18 @@ class TeamSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError("A team with this name already exists in this organization.")
             
             return value
+
+class TeamMembershipSerializer(serializers.ModelSerializer):
+    user_id = serializers.UUIDField(source = "organization_membership.user.id",read_only=True)
+    username = serializers.CharField(source = "organization_membership.user.username",read_only=True)
+    email = serializers.EmailField(source = "organization_membership.user.email",read_only=True)
+    role = serializers.CharField(source = "organization_membership.get_role_display",read_only=True)
+    class Meta:
+        model = TeamMembership
+        fields = ['id','user_id','username','email','role','team_id']
+
+class AddTeamMembershipSerializer(serializers.ModelSerializer):
+    #validating the user_id field to ensure that the user is a member of the organization before adding them to the team will be 
+    # done in the view, as we need access to the organization context to perform this validation.
+    user_id = serializers.UUIDField()
+

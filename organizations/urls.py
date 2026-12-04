@@ -6,6 +6,7 @@ from .views import (
     OrganizationMembers,
     OrganizationMemberdetailView,
     OrganizationTeamListCreateView,
+    TeamMembershipList,
 )
 
 urlpatterns = [
@@ -14,4 +15,7 @@ urlpatterns = [
     path('<uuid:org_id>/members/',OrganizationMembers.as_view(),name='organization-members'),
     path('<uuid:org_id>/members/<int:user_id>',OrganizationMemberdetailView.as_view(),name='organization-member-detail'),
     path('<uuid:org_id>/teams/',OrganizationTeamListCreateView.as_view(),name="organization-team-list-create",),
+    path('teams/<uuid:team_id>/members/', TeamMembershipList.as_view(),name='team-members'),
+    path('teams/<uuid:team_id>/members/<uuid:user_id>/',TeamMembershipList.as_view(),name='remove-team-member'),
+
 ]
