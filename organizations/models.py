@@ -79,3 +79,34 @@ class TeamMembership(models.Model):
             raise ValidationError(
             "User must belong to the same organization as the team."
         )
+
+class Invitation(models.Model):
+    STATUS_PENDING = 'P'
+    STATUS_ACCEPTED = 'A'
+    STATUS_DECLINED = 'D'
+    STATUS_REVOKED = 'R'
+    STATUS_CHOICES = [
+        (STATUS_PENDING, 'pending'),
+        (STATUS_ACCEPTED, 'accepted'),
+        (STATUS_DECLINED, 'declined'),
+        (STATUS_REVOKED, 'revoked'),
+    ]
+    id = models.UUIDField(primary_key=True,default=uuid4,editable=False)
+    organization = models.ForeignKey(Organization,on_delete = models.CASCADE, related_name='invitations')
+    email = models.EmailField()
+    invited_by = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE, related_name='sent_invitations')
+    token = models.CharField(max_length=100, unique=True)
+    status = models.CharField(max_length=1,choices=STATUS_CHOICES,default=STATUS_PENDING)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "email"],
+                condition=models.Q(status="PENDING"),
+                name="unique_pending_org_invitation"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.email} - {self.organization}"

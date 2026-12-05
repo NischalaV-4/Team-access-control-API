@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from accounts.models import User
 
-from .models import Organization,OrganizationMembership,Team,TeamMembership
+from .models import Organization,OrganizationMembership,Team,TeamMembership,Invitation
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
@@ -65,3 +65,16 @@ class AddTeamMembershipSerializer(serializers.ModelSerializer):
     # done in the view, as we need access to the organization context to perform this validation.
     user_id = serializers.UUIDField()
 
+class InvitationCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Invitation
+        fields = ["email"]
+    def validate_email(self,value):
+        return value.strip().lower()
+
+class InvitationListSerializer(serializers.ModelSerializer):
+    organization_name = serializers.CharField(source="organization.name",read_only=True)
+    invited_by_email = serializers.EmailField(source="invited_by.email",read_only=True)
+    class Meta:
+        model = Invitation
+        fields = ["id","organization","organization_name","email","invited_by_email","token","status","expires_at","created_at"]
