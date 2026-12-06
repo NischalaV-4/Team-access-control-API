@@ -330,6 +330,7 @@ class InvitationDetailView(APIView):
 
 class InvitationAcceptView(APIView):
     permission_classes = [IsAuthenticated]
+    #an invitation represents the possibility of membership. Only after acceptance should the actual organization membership be created.
     def post(self,request,token):
         #get the token from the url and find the invitation
         token_hash = hash_invitation_token(token)
