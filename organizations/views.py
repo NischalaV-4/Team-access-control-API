@@ -1,3 +1,5 @@
+import secrets
+
 from django.db.migrations import serializer
 from django.shortcuts import render
 from django.db import transaction
@@ -10,10 +12,10 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 
-from .models import Organization, OrganizationMembership,Team ,TeamMembership,Invitation
+from .models import Organization, OrganizationMembership,Team ,TeamMembership,Invitation, hash_invitation_token
 from .serializers import(
      OrganizationSerializer,MembershipSerializer,TeamSerializer,TeamMembershipSerializer,
-     AddTeamMembershipSerializer,InvitationCreateSerializer,InvitationListSerializer)
+     AddTeamMembershipSerializer,InvitationCreateSerializer,InvitationListSerializer,InvitationDetailSerializer)
 
 from .permissions import HasOrganizationPermission
 
@@ -247,6 +249,10 @@ class InvitationSendView(APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data["email"]
 
+        # Mark old pending invitations as expired
+        Invitation.objects.filter(organization=organization,email=email,status=Invitation.STATUS_PENDING,expires_at__lte=timezone.now()).update(
+            status=Invitation.STATUS_EXPIRED
+        )
         #check whether the invitee is already a member of the organization
         if OrganizationMembership.objects.filter(organization = organization,user__email = email).exists():
             return Response({"message":"User already exists in this organization."},status = status.HTTP_400_BAD_REQUEST)
@@ -256,7 +262,8 @@ class InvitationSendView(APIView):
             return Response({"message":"An invitation has already been sent to this email for this organization."},status=status.HTTP_400_BAD_REQUEST)
 
         #generate a unique invitation token
-        token = str(uuid.uuid4())
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = hash_invitation_token(raw_token)
 
         #calculate expiration time for the invitation (24 hours from now)
         expiration_time = timezone.now() + timedelta(hours=24)
@@ -265,13 +272,27 @@ class InvitationSendView(APIView):
         invite = Invitation.objects.create(
             organization=organization,
             email=email,
-            token=token,
+            invited_by=request.user,
+            token_hash=token_hash,
+            role=OrganizationMembership.ROLE_MEMBER,
             expires_at=expiration_time
         )
+         # Send raw_token through your email service.
+        # Never store or return it in invitation listings.
+
+        return Response(
+            {
+                "message": "Invitation created successfully.",
+                "invitation_id": str(invite.id),
+                "invitation_token": raw_token,
+                "expires_at": invite.expires_at
+            },
+            status=status.HTTP_201_CREATED
+        )
+
 
 class MyInvitationsListView(APIView):
     permission_classes = [IsAuthenticated]
-    required_permission = "users.read"
     def get(self, request):
     # Get the email of the authenticated user
         email = request.user.email
@@ -282,41 +303,95 @@ class MyInvitationsListView(APIView):
         ).order_by("-created_at")
 
         # Check and update expired pending invitations
-        for invite in invitations:
-            if (invite.status == Invitation.STATUS_PENDING and invite.expires_at <= timezone.now()):
-                invite.status = Invitation.STATUS_EXPIRED
-                invite.save(update_fields=["status"])
+        invitations.filter(status=Invitation.STATUS_PENDING,expires_at__lte=timezone.now()).update(status=Invitation.STATUS_EXPIRED)
 
         # Serialize the invitation records
         serializer = InvitationListSerializer(invitations,many=True)
         return Response(serializer.data,status=status.HTTP_200_OK)
 
-class InvitationAcceptView(APIView):
+class InvitationDetailView(APIView):
     permission_classes = [IsAuthenticated]
-    required_permission = "users.read"
-    def post(self,request,token):
-        #get the token from the url and find the invitation
-        invitation = get_object_or_404(Invitation,token=token)
-
-        #check whether the invitation is still valid and not expired
+    def get(self,request,token):
+        token_hash = hash_invitation_token(token)
+        invitation = get_object_or_404(Invitation,token_hash=token_hash)
         if invitation.status != Invitation.STATUS_PENDING:
-            return Response({"message":"This invitation is no longer valid."},status=status.HTTP_400_BAD_REQUEST)
-        if invitation.expires_at<=timezone.now():
+            return Response({"message": "Invitation is no longer valid."},status=status.HTTP_400_BAD_REQUEST)
+        
+        if invitation.expires_at <= timezone.now():
             invitation.status = Invitation.STATUS_EXPIRED
             invitation.save(update_fields=["status"])
-            return Response({"message":"This invitation has expired."},status=status.HTTP_400_BAD_REQUEST)
+            return Response({"message": "Invitation has expired."},status=status.HTTP_400_BAD_REQUEST)
+        serializer = InvitationDetailSerializer(invitation)
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
 
-        #compare the authenticated user's email with the invitation email to verify that the invitation is being accepted by the intended recipient
-        if invitation.email.lower() != request.user.email.lower():
-            return Response({"message":"This invitation is not intended for your email address."},status=status.HTTP_403_FORBIDDEN)
-        #check if the user is already member of the organization
-        if OrganizationMembership.objects.filter(organization=invitation.organization,user=request.user).exists():
-            return Response({"message":"You are already a member of this organization."},status=status.HTTP_400_BAD_REQUEST)
 
-        #create a new membership record for the user in the organization with a default role of "member"
-        membership =OrganizationMembership.objects.create(user=request.user,organization=invitation.organization,role=OrganizationMembership.ROLE_MEMBER)
+class InvitationAcceptView(APIView):
+    permission_classes = [IsAuthenticated]
+    def post(self,request,token):
+        #get the token from the url and find the invitation
+        token_hash = hash_invitation_token(token)
+        #transaction.atomic() ensures membership creation and invitation acceptance happen together.
+        with transaction.atomic():
+            invitation = get_object_or_404(Invitation,token_hash=token_hash)
 
-        #update the invitation status to "accepted"
-        invitation.status = Invitation.STATUS_ACCEPTED
-        invitation.save(update_fields=["status"])
+            #check whether the invitation is still valid and not expired
+            if invitation.status != Invitation.STATUS_PENDING:
+                return Response({"message":"This invitation is no longer valid."},status=status.HTTP_400_BAD_REQUEST)
+            if invitation.expires_at<=timezone.now():
+                invitation.status = Invitation.STATUS_EXPIRED
+                invitation.save(update_fields=["status"])
+                return Response({"message":"This invitation has expired."},status=status.HTTP_400_BAD_REQUEST)
+
+            #compare the authenticated user's email with the invitation email to verify that the invitation is being accepted by the intended recipient
+            if invitation.email.lower() != request.user.email.lower():
+                return Response({"message":"This invitation is not intended for your email address."},status=status.HTTP_403_FORBIDDEN)
+        
+            #check if the user is already member of the organization
+            if OrganizationMembership.objects.filter(organization=invitation.organization,user=request.user).exists():
+                return Response({"message":"You are already a member of this organization."},status=status.HTTP_400_BAD_REQUEST)
+
+            #create a new membership record for the user in the organization with a default role of "member"
+            membership = OrganizationMembership.objects.create(user=request.user,organization=invitation.organization,role=OrganizationMembership.ROLE_MEMBER)
+
+            #update the invitation status to "accepted"
+            invitation.status = Invitation.STATUS_ACCEPTED
+            invitation.save(update_fields=["status"])
         return Response({"message":"You have successfully joined the organization."},status=status.HTTP_200_OK)
+
+class InvitationRevokeView(APIView):
+    permission_classes = [IsAuthenticated,HasOrganizationPermission]
+    required_permission = "users.invite"
+    def post(self,request,org_id,invitation_id):
+        organization = get_object_or_404(Organization,id=org_id)
+        invitation = get_object_or_404(Invitation,id=invitation_id,organization=organization)
+
+        if invitation.status != Invitation.STATUS_PENDING:
+            return Response({"message":"This invitation is no longer valid."},status=status.HTTP_400_BAD_REQUEST)
+
+        invitation.status = Invitation.STATUS_REVOKED
+        invitation.save(update_fields=["status"])
+        return Response({"message":"Invitation has been revoked successfully."},status=status.HTTP_200_OK)
+
+class InvitationDeclineView(APIView):
+    permission_classes = [IsAuthenticated]
+    def post(self,request,token):
+        token_hash = hash_invitation_token(token)
+        with transaction.atomic():
+            #get the invitation by token hash
+            invitation = get_object_or_404(Invitation,token_hash=token_hash)
+            if invitation.status != Invitation.STATUS_PENDING:
+                return Response({"message":"This invitation is no longer valid."},status=status.HTTP_400_BAD_REQUEST)
+
+            if invitation.expires_at <= timezone.now():
+                invitation.status = Invitation.STATUS_EXPIRED
+                invitation.save(update_fields=["status"])
+                return Response({"message":"This invitation has expired."},status=status.HTTP_400_BAD_REQUEST)
+
+            if invitation.email.lower() != request.user.email.lower():
+                return Response({"message":"This invitation is not intended for your email address."},status=status.HTTP_403_FORBIDDEN)
+            invitation.status = Invitation.STATUS_DECLINED
+            invitation.save(update_fields=["status"])
+            return Response({"message":"Invitation has been declined successfully."},status=status.HTTP_200_OK)

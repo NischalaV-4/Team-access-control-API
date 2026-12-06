@@ -77,4 +77,12 @@ class InvitationListSerializer(serializers.ModelSerializer):
     invited_by_email = serializers.EmailField(source="invited_by.email",read_only=True)
     class Meta:
         model = Invitation
-        fields = ["id","organization","organization_name","email","invited_by_email","token","status","expires_at","created_at"]
+        fields = ["id","organization","organization_name","email","invited_by_email","role","status","expires_at","created_at","accepted_at"]
+
+class InvitationDetailSerializer(serializers.ModelSerializer):
+    organization_name = serializers.CharField(source="organization.name",read_only=True)
+
+    class Meta:
+        model = Invitation
+        fields = ["organization_name","email","role","status","expires_at"]
+
