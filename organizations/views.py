@@ -107,7 +107,7 @@ class OrganizationMemberdetailView(APIView):
             return Response({"message":"The requested role does not exist in defined organization roles"},status = status.HTTP_400_BAD_REQUEST)
         
         membership.role = new_role
-        membership.save(updated_fields=["role"])
+        membership.save(update_fields=["role"])
         return Response({"message":"Role updated successfully!"},status=status.HTTP_200_OK)
 
     def delete(self,request,org_id,user_id):

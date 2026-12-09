@@ -46,7 +46,7 @@ def get_membership(user, organization_id):
         return None
     if organization_id is None:
         return None
-    return OrganizationMembership.objects.filter(Organization_id=organization_id, user=user).first()
+    return OrganizationMembership.objects.filter(organization_id=organization_id, user=user).first()
 
 def role_has_permission(membership, permission):
     """
