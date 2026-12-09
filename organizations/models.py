@@ -100,7 +100,7 @@ class Invitation(models.Model):
     email = models.EmailField()
     invited_by = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE, related_name='sent_invitations')
     token_hash = models.CharField(max_length=100, unique=True)
-    role = models.CharField(max_length=1,choices=OrganizationMembership.MEMBERSHIP_CHOICES,default=OrganizationMembership.ROLE_MEMBER)
+    role = models.CharField(max_length=1,choices=OrganizationMembership.MEMBERSHIP_CHOICES)
     status = models.CharField(max_length=1,choices=STATUS_CHOICES,default=STATUS_PENDING)
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
@@ -117,4 +117,4 @@ class Invitation(models.Model):
     def __str__(self):
         return f"{self.email} - {self.organization}"
 def hash_invitation_token(token):
-    return hashlib.sha256(token.encode()).hexdigest()
+    return hashlib.sha256(str(token).encode()).hexdigest() #.encode is a string function. 'token' is UUID not string

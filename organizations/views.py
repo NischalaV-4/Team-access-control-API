@@ -27,6 +27,7 @@ class OrganizationListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        #returns the organizations user belongs to
         organizations = Organization.objects.filter(
             memberships__user=request.user
         ).distinct()
@@ -34,45 +35,41 @@ class OrganizationListCreateView(APIView):
         return Response(serializer.data,status=status.HTTP_200_OK)
 
     def post(self, request):
-        serializer = OrganizationSerializer(
-            data=request.data
-        )
+        serializer = OrganizationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
         with transaction.atomic():
             #here the creation of organization and membership creation both operations take place in same transaction
             organization = serializer.save()
-
-            OrganizationMembership.objects.create(
-                user=request.user,
-                organization=organization,
-                role=OrganizationMembership.ROLE_OWNER
-            )
-
+            OrganizationMembership.objects.create(user=request.user,organization=organization,role=OrganizationMembership.ROLE_OWNER)
         return Response(OrganizationSerializer(organization).data,status=status.HTTP_201_CREATED)
 
 
 class OrganizationDetailView(APIView):
-
+    #returns only authorized organization
     permission_classes = [IsAuthenticated]
-
     def get(self, request, pk):
-
         organization = get_object_or_404(
             Organization.objects.filter(
                 memberships__user=request.user
             ),
             pk=pk
         )
-
         serializer = OrganizationSerializer(organization)
-
         return Response(serializer.data,status=status.HTTP_200_OK)
+    def patch(self, request, pk):
+        organization = get_object_or_404(Organization,pk=pk)
+        serializer = OrganizationSerializer(organization,data=request.data,partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data,status=status.HTTP_200_OK)
+    def delete(self, request, pk):
+        organization = get_object_or_404(Organization,pk=pk)
+        organization.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 class OrganizationMembers(APIView):
     permission_classes = [IsAuthenticated,HasOrganizationPermission]
-    required_permission = "users.read"
-    
+    required_permission = "users.read"    
     def get(self,request,org_id):
         organization = get_object_or_404(Organization,id=org_id)
         memberships = OrganizationMembership.objects.filter(
@@ -86,21 +83,14 @@ class OrganizationMemberdetailView(APIView):
     permission_classes = [IsAuthenticated,HasOrganizationPermission]
     required_permission = "users.update"
     def patch(self,request,org_id,user_id):
-        organization = get_object_or_404(
-            Organization,
-            id=org_id
-        )
-        membership = get_object_or_404(
-            OrganizationMembership,organization=organization,user_id=user_id
-            )
+        organization = get_object_or_404(Organization,id=org_id)
+        membership = get_object_or_404(OrganizationMembership,organization=organization,user_id=user_id)
         requested_role = request.data.get("role")
-
         if not isinstance(requested_role, str) or not requested_role.strip():
             return Response(
                 {"message": "Role is required."},
                 status=status.HTTP_400_BAD_REQUEST
-            )
-        
+            )        
         new_role = requested_role.strip().upper()
         allowed_roles = dict(OrganizationMembership.MEMBERSHIP_CHOICES).keys()
         if new_role not in allowed_roles:
@@ -117,7 +107,6 @@ class OrganizationMemberdetailView(APIView):
         return Response(
             status=status.HTTP_200_OK
         )
-
 
 
 class OrganizationTeamListCreateView(APIView):
@@ -138,21 +127,16 @@ class OrganizationTeamListCreateView(APIView):
 
     def post(self, request, org_id):
         organization = get_object_or_404(Organization,pk=org_id)
-
         serializer = TeamSerializer(
             data=request.data,
             context={"request": request,"organization": organization},
         )
-
         serializer.is_valid(raise_exception=True)
-
         team = serializer.save(organization=organization)
-
         return Response(TeamSerializer(
                 team,
                 context={"request": request,"organization": organization},
             ).data,status=status.HTTP_201_CREATED)
-    
 
 class TeamDetailView(APIView):
     permission_classes = [IsAuthenticated,HasOrganizationPermission,]
@@ -164,17 +148,14 @@ class TeamDetailView(APIView):
 
     def get(self, request, team_id):
         team = get_object_or_404(Team,pk=team_id,)
-
         serializer = TeamSerializer(
             team,
             context={"request": request,"organization": team.organization,},
         )
-
         return Response(serializer.data,status=status.HTTP_200_OK,)
 
     def patch(self, request, team_id):
         team = get_object_or_404(Team,pk=team_id)
-
         serializer = TeamSerializer(team,data=request.data,partial=True,
             context={"request": request,"organization": team.organization,
             }
@@ -359,7 +340,8 @@ class InvitationAcceptView(APIView):
 
             #update the invitation status to "accepted"
             invitation.status = Invitation.STATUS_ACCEPTED
-            invitation.save(update_fields=["status"])
+            invitation.accepted_at=timezone.now()
+            invitation.save(update_fields=["status","accepted_at"])
         return Response({"message":"You have successfully joined the organization."},status=status.HTTP_200_OK)
 
 class InvitationRevokeView(APIView):
