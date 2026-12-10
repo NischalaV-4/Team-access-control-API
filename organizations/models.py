@@ -118,3 +118,53 @@ class Invitation(models.Model):
         return f"{self.email} - {self.organization}"
 def hash_invitation_token(token):
     return hashlib.sha256(str(token).encode()).hexdigest() #.encode is a string function. 'token' is UUID not string
+
+class EventType(models.TextChoices):
+    USER_LOGIN = "USER_LOGIN", "User Login"
+    ORGANIZATION_CREATED = (
+        "ORGANIZATION_CREATED", "Organization Created"
+    )
+    MEMBER_INVITED = "MEMBER_INVITED", "Member Invited"
+    MEMBER_JOINED = "MEMBER_JOINED", "Member Joined"
+    ROLE_CHANGED = "ROLE_CHANGED", "Role Changed"
+    MEMBER_REMOVED = "MEMBER_REMOVED", "Member Removed"
+    SESSION_REVOKED = "SESSION_REVOKED", "Session Revoked"
+
+
+#creating own queryset for auditlog model, for customizing it's behaviour
+class AuditLogQuerySet(models.QuerySet):
+
+    def update(self, **kwargs):
+        raise TypeError("Audit logs cannot be modified.")
+
+    def delete(self):
+        raise TypeError("Audit logs cannot be deleted.")
+
+
+class AuditLog(models.Model):
+    id=models.UUIDField(primary_key=True,default=uuid4,editable=False) 
+    user = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True,related_name="audit_logs")
+    organization = models.ForeignKey(Organization,on_delete=models.SET_NULL,null=True,blank=True,related_name="audit_logs")
+    event_type = models.CharField(max_length=50,choices=EventType.choices)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    # by default, django models have a manager called objects
+    # the manager is an interface through which you access database records
+    objects  = AuditLogQuerySet.as_manager()
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["organization", "-created_at"]),
+            models.Index(fields=["user", "-created_at"]),
+            models.Index(fields=["event_type"]),
+        ]
+    def save(self, *args, **kwargs):
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise TypeError("Audit logs cannot be modified.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise TypeError("Audit logs cannot be deleted.")
+    
+    def __str__(self):
+        return f"{self.event_type} - {self.created_at}"

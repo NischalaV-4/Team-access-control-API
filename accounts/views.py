@@ -1,5 +1,6 @@
 from django.contrib.auth import authenticate
 from django.shortcuts import get_object_or_404
+from django.db import transaction
 from rest_framework import generics
 from .models import User
 from .serializers import RegisterSerializer
@@ -12,6 +13,8 @@ from rest_framework.permissions import AllowAny,IsAuthenticated
 from rest_framework_simplejwt.token_blacklist.models import(
     OutstandingToken,BlacklistedToken,
 )
+from organizations.models import EventType
+from organizations.services.audit import record_audit_event
 
 
 class RegisterView(generics.CreateAPIView):
@@ -36,6 +39,14 @@ class LoginView(APIView):
                 status = status.HTTP_401_UNAUTHORIZED,
             )
         refresh = RefreshToken.for_user(user)
+        record_audit_event(
+            user=user,
+            event_type=EventType.USER_LOGIN,
+            organization=None,
+            metadata={
+                "authentication_method": "password"
+                }
+            )
         return Response(
             {
             "access":str(refresh.access_token),
@@ -107,10 +118,20 @@ class SessionRevokeView(APIView):
     permission_classes=[IsAuthenticated]
 
     def delete(self,request,session_id):
-        session = get_object_or_404(OutstandingToken,id=session_id,user=request.user)
         try:
+            session = get_object_or_404(OutstandingToken,id=session_id,user=request.user)
             token = RefreshToken(session.token)
-            token.blacklist()
+            with transaction.atomic():
+                token.blacklist()
+                record_audit_event(
+                    user=request.user,
+                    event_type=EventType.SESSION_REVOKED,
+                    organization=None,
+                    metadata={
+                        "session_id": str(session_id),
+                        "revoked_user_id": str(request.user.id)
+                        }
+                    )
         except TokenError:
             if not BlacklistedToken.objects.filter(token=session).exists:
                 return Response(

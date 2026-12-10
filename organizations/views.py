@@ -12,13 +12,13 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 
-from .models import Organization, OrganizationMembership,Team ,TeamMembership,Invitation, hash_invitation_token
+from .models import Organization, OrganizationMembership,Team ,TeamMembership,Invitation,hash_invitation_token,EventType,AuditLog
 from .serializers import(
      OrganizationSerializer,MembershipSerializer,TeamSerializer,TeamMembershipSerializer,
      AddTeamMembershipSerializer,InvitationCreateSerializer,InvitationListSerializer,InvitationDetailSerializer)
 
 from .permissions import HasOrganizationPermission
-
+from .services.audit import record_audit_event
 import uuid
 
 # Create your views here.
@@ -41,6 +41,13 @@ class OrganizationListCreateView(APIView):
             #here the creation of organization and membership creation both operations take place in same transaction
             organization = serializer.save()
             OrganizationMembership.objects.create(user=request.user,organization=organization,role=OrganizationMembership.ROLE_OWNER)
+            record_audit_event(user=request.user,
+            event_type=EventType.ORGANIZATION_CREATED,
+            organization=organization,
+            metadata={
+                "organization_name": organization.name
+            }
+        )
         return Response(OrganizationSerializer(organization).data,status=status.HTTP_201_CREATED)
 
 
@@ -84,25 +91,57 @@ class OrganizationMemberdetailView(APIView):
     required_permission = "users.update"
     def patch(self,request,org_id,user_id):
         organization = get_object_or_404(Organization,id=org_id)
-        membership = get_object_or_404(OrganizationMembership,organization=organization,user_id=user_id)
-        requested_role = request.data.get("role")
-        if not isinstance(requested_role, str) or not requested_role.strip():
-            return Response(
-                {"message": "Role is required."},
-                status=status.HTTP_400_BAD_REQUEST
-            )        
-        new_role = requested_role.strip().upper()
-        allowed_roles = dict(OrganizationMembership.MEMBERSHIP_CHOICES).keys()
-        if new_role not in allowed_roles:
-            return Response({"message":"The requested role does not exist in defined organization roles"},status = status.HTTP_400_BAD_REQUEST)
-        
-        membership.role = new_role
-        membership.save(update_fields=["role"])
-        return Response({"message":"Role updated successfully!"},status=status.HTTP_200_OK)
+        with transaction.atomic():
+            membership = get_object_or_404(OrganizationMembership.objects.select_for_update(),organization=organization,user_id=user_id)
+            # here select_for_update() is used because it locks the selected database row until the transaction finishes
+            requested_role = request.data.get("role")
+            if not isinstance(requested_role, str) or not requested_role.strip():
+                return Response(
+                    {"message": "Role is required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )        
+            new_role = requested_role.strip().upper()
+            allowed_roles = dict(OrganizationMembership.MEMBERSHIP_CHOICES).keys()
+            if new_role not in allowed_roles:
+                return Response({"message":"The requested role does not exist in defined organization roles"},status = status.HTTP_400_BAD_REQUEST)
+            old_role = membership.role
+
+            # Update only if the role actually changed
+            if old_role != new_role:
+
+                membership.role = new_role
+                membership.save(update_fields=["role"])
+                record_audit_event(
+                    user=request.user,
+                    event_type=EventType.ROLE_CHANGED,
+                    organization=organization,
+                    metadata={
+                        "target_user_id": str(membership.user_id),
+                        "old_role": old_role,
+                        "new_role": new_role
+                    }
+                )
+            return Response({"message":"Role updated successfully!"},status=status.HTTP_200_OK)
 
     def delete(self,request,org_id,user_id):
         organization = get_object_or_404(Organization,id=org_id)
         membership = get_object_or_404(OrganizationMembership,organization = organization,user_id = user_id)
+
+        # Capture details before deleting membership
+        removed_user_id = membership.user_id
+        removed_role = membership.role
+
+        # Create audit record
+        record_audit_event(
+            user=request.user,
+            event_type=EventType.MEMBER_REMOVED,
+            organization=organization,
+            metadata={
+                "removed_user_id": str(removed_user_id),
+                "removed_role": removed_role
+            }
+        )
+        
         membership.delete()
         return Response(
             status=status.HTTP_200_OK
@@ -250,26 +289,32 @@ class InvitationSendView(APIView):
         expiration_time = timezone.now() + timedelta(hours=24)
 
         #create and save invitation record in the database
-        invite = Invitation.objects.create(
-            organization=organization,
-            email=email,
-            invited_by=request.user,
-            token_hash=token_hash,
-            role=OrganizationMembership.ROLE_MEMBER,
-            expires_at=expiration_time
-        )
+        with transaction.atomic():
+            invite = Invitation.objects.create(
+                organization=organization,
+                email=email,
+                invited_by=request.user,
+                token_hash=token_hash,
+                role=OrganizationMembership.ROLE_MEMBER,
+                expires_at=expiration_time
+            )
          # Send raw_token through your email service.
         # Never store or return it in invitation listings.
-
-        return Response(
-            {
-                "message": "Invitation created successfully.",
+            record_audit_event(
+                user=request.user,
+                event_type=EventType.MEMBER_INVITED,
+                organization=organization,
+                metadata={"invited_email": email,"invitation_id": str(invite.id),"assigned_role": invite.role}
+            )
+            return Response(
+                {
+                 "message": "Invitation created successfully.",
                 "invitation_id": str(invite.id),
                 "invitation_token": raw_token,
                 "expires_at": invite.expires_at
-            },
-            status=status.HTTP_201_CREATED
-        )
+                },
+                status=status.HTTP_201_CREATED
+            )
 
 
 class MyInvitationsListView(APIView):
@@ -342,6 +387,15 @@ class InvitationAcceptView(APIView):
             invitation.status = Invitation.STATUS_ACCEPTED
             invitation.accepted_at=timezone.now()
             invitation.save(update_fields=["status","accepted_at"])
+            record_audit_event(
+                user=request.user,
+                event_type=EventType.MEMBER_JOINED,
+                organization=invitation.organization,
+                metadata={
+                    "membership_id": str(membership.id),
+                    "joined_role": membership.role
+                    }
+                )   
         return Response({"message":"You have successfully joined the organization."},status=status.HTTP_200_OK)
 
 class InvitationRevokeView(APIView):
