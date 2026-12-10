@@ -8,6 +8,16 @@ from organizations.models import (
 from organizations.services.audit import record_audit_event
 
 User = get_user_model()
+"""
+Tests the AuditLog model and its behaviour.
+
+- Audit log gets created correctly.
+- Audit records cannot be updated.
+- Audit records cannot be deleted.
+- Queryset update/delete restrictions work.
+- Required fields and relationships behave correctly.
+
+"""
 
 class AuditLogTests(TestCase):
     def setUp(self):

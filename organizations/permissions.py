@@ -12,6 +12,7 @@ ROLE_PERMISSIONS = {
         "billing.read",
         "teams.read",
         "teams.write",
+        "audit_logs.read"
     },
 
     OrganizationMembership.ROLE_ADMIN: {
@@ -22,6 +23,7 @@ ROLE_PERMISSIONS = {
         "projects.write",
         "teams.read",
         "teams.write",
+        "audit_logs.read"
     },
 
     OrganizationMembership.ROLE_MEMBER: {
@@ -156,3 +158,9 @@ class HasOrganizationPermission(BasePermission):
 
         return role_has_permission(membership,required_permission,)
 
+class IsOrganizationAdmin(BasePermission):
+    def has_permission(self, request, view):
+        organization_id = view.kwargs.get("organization_id")
+        return OrganizationMembership.objects.filter(user=request.user,
+                                                     organization_id = organization_id,
+                                                     role__in = ["A","O"]).exists()

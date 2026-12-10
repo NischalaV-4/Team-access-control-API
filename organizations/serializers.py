@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from accounts.models import User
 
-from .models import Organization,OrganizationMembership,Team,TeamMembership,Invitation
+from .models import Organization,OrganizationMembership,Team,TeamMembership,Invitation,AuditLog,EventType
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
@@ -85,3 +85,8 @@ class InvitationDetailSerializer(serializers.ModelSerializer):
         model = Invitation
         fields = ["organization_name","email","role","status","expires_at"]
 
+class AuditLogSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AuditLog
+        fields = ['id','user','organization','event_type','metadata','created_at']
+        read_only_fields = fields

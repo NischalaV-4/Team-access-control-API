@@ -6,7 +6,9 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from datetime import timedelta
 from django.utils import timezone
-
+from django.utils.dateparse import parse_date
+from rest_framework import generics, permissions
+from rest_framework.exceptions import ValidationError
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -15,10 +17,11 @@ from rest_framework.permissions import IsAuthenticated
 from .models import Organization, OrganizationMembership,Team ,TeamMembership,Invitation,hash_invitation_token,EventType,AuditLog
 from .serializers import(
      OrganizationSerializer,MembershipSerializer,TeamSerializer,TeamMembershipSerializer,
-     AddTeamMembershipSerializer,InvitationCreateSerializer,InvitationListSerializer,InvitationDetailSerializer)
+     AddTeamMembershipSerializer,InvitationCreateSerializer,InvitationListSerializer,InvitationDetailSerializer,AuditLogSerializer)
 
-from .permissions import HasOrganizationPermission
+from .permissions import HasOrganizationPermission,IsOrganizationAdmin
 from .services.audit import record_audit_event
+from .pagination import AuditLogPagination
 import uuid
 
 # Create your views here.
@@ -141,7 +144,7 @@ class OrganizationMemberdetailView(APIView):
                 "removed_role": removed_role
             }
         )
-        
+
         membership.delete()
         return Response(
             status=status.HTTP_200_OK
@@ -432,3 +435,59 @@ class InvitationDeclineView(APIView):
             invitation.status = Invitation.STATUS_DECLINED
             invitation.save(update_fields=["status"])
             return Response({"message":"Invitation has been declined successfully."},status=status.HTTP_200_OK)
+
+class AuditLogListAPIView(generics.ListAPIView):
+    serializer_class = AuditLogSerializer
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsOrganizationAdmin
+        ]
+    pagination_class = AuditLogPagination
+
+    def get_queryset(self):
+        organization_id = self.kwargs["organization_id"]
+        # Step 1: Organization-level restriction
+        queryset = AuditLog.objects.filter(
+            organization_id=organization_id
+        )
+
+        # Step 2: Filter by event type
+        event_type = self.request.query_params.get("event_type")
+        if event_type:
+           queryset = queryset.filter(
+            event_type=event_type)
+
+        # Step 3: Filter by user
+        user_id = self.request.query_params.get("user_id")
+        if user_id:
+            queryset = queryset.filter(user_id=user_id)
+
+        # Step 4: Filter by start date
+        start_date = self.request.query_params.get("start_date")
+        if start_date:
+            parsed_start = parse_date(start_date)
+
+            if parsed_start is None:
+                raise ValidationError({"start_date": "Invalid date. Use YYYY-MM-DD."})
+            queryset = queryset.filter(
+            created_at__date__gte=parsed_start
+            )
+
+        # Step 5: Filter by end date
+        end_date = self.request.query_params.get("end_date")
+        if end_date:
+            parsed_end = parse_date(end_date)
+            if parsed_end is None:
+                raise ValidationError({"end_date": "Invalid date. Use YYYY-MM-DD."})
+
+            if start_date and parsed_start > parsed_end:
+                raise ValidationError({"end_date": "End date cannot be before start date."})
+            queryset = queryset.filter(created_at__date__lte=parsed_end)
+
+        # Step 6: Ordering
+        ordering = self.request.query_params.get("ordering","-created_at")
+        allowed_ordering = ["created_at","-created_at"]
+        if ordering not in allowed_ordering:
+            raise ValidationError({"ordering": "Allowed values: created_at, -created_at."})
+        queryset = queryset.order_by(ordering, "id")
+        return queryset
