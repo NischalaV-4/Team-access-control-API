@@ -80,7 +80,6 @@ class InvitationListSerializer(serializers.ModelSerializer):
 
 class InvitationDetailSerializer(serializers.ModelSerializer):
     organization_name = serializers.CharField(source="organization.name",read_only=True)
-
     class Meta:
         model = Invitation
         fields = ["organization_name","email","role","status","expires_at"]
