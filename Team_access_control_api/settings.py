@@ -156,6 +156,18 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '5/min',
+        'password_reset': '3/hour',
+        'invitation': '5/hour',
+    },
+}
+
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'team-access-control-cache',
+    }
 }
 
 SIMPLE_JWT = {
@@ -164,5 +176,4 @@ SIMPLE_JWT = {
     "ROTATE_REFRESH_TOKENS":True,
     "BLACKLIST_AFTER_ROTATION":True,
 }
-
 

@@ -22,6 +22,8 @@ from organizations.models import EventType
 from organizations.services.audit import record_audit_event
 from .services import create_password_reset_token,get_valid_password_reset_token
 from .emails import send_password_reset_email
+from rest_framework.throttling import AnonRateThrottle,ScopedRateThrottle
+
 
 User = get_user_model()
 
@@ -29,9 +31,12 @@ User = get_user_model()
 class RegisterView(generics.CreateAPIView):
     queryset = User.objects.all()
     serializer_class = RegisterSerializer
+    permission_classes = [AllowAny]
+    throttle_classes = [AnonRateThrottle]
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [AnonRateThrottle]
     def post(self,request):
         username = request.data.get("username")
         password = request.data.get("password")
@@ -156,6 +161,8 @@ class SessionRevokeView(APIView):
 class PasswordResetRequestView(APIView):
     #this is a public endpoint . SO no need to be authenticated user 
     permission_classes=[AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'password_reset'
     def post(self,request):
         #validate incoming data
         serializer = PasswordResetRequestSerializer(data=request.data)

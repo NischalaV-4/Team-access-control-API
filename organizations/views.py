@@ -22,6 +22,7 @@ from .serializers import(
 from .permissions import HasOrganizationPermission,IsOrganizationAdmin
 from .services.audit import record_audit_event
 from .pagination import AuditLogPagination
+from rest_framework.throttling import ScopedRateThrottle
 import uuid
 
 # Create your views here.
@@ -263,6 +264,9 @@ class InvitationSendView(APIView):
     # we first check whether the inviter is authenticated and verify if they belong to the organization and have the required permission to send invitations.
     permission_classes = [IsAuthenticated,HasOrganizationPermission]
     required_permission = "users.invite"
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'invitation'
+
     def post(self,request,org_id):
         #find the organization
         organization = get_object_or_404(Organization,id=org_id)
