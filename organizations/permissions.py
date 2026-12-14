@@ -72,22 +72,21 @@ def get_organization_id(view):
     If both IDs exist, verify that the team belongs
     to the specified organization.
     """
-    organization_id = view.kwargs.get("org_id")
+    organization_id = (
+        view.kwargs.get("organization_id")
+        or view.kwargs.get("org_id")
+    )
     team_id = view.kwargs.get("team_id")
-
-    # Both IDs are available.
     if organization_id is not None and team_id is not None:
-
-        team_belongs_to_org = Team.objects.filter(pk=team_id,organization_id=organization_id,).exists()
+        team_belongs_to_org = Team.objects.filter(
+            pk=team_id,
+            organization_id=organization_id
+        ).exists()
         if not team_belongs_to_org:
             return None
         return organization_id
-
-    # Organization ID is directly available.
     if organization_id is not None:
         return organization_id
-
-    # Only team ID is available.
     if team_id is not None:
         try:
             team = Team.objects.only("organization_id").get(pk=team_id)
@@ -147,15 +146,8 @@ class HasOrganizationPermission(BasePermission):
             user=user,
             organization_id=organization_id,
         ).first()
-
         if membership is None:
             return False
-
-        allowed_permissions = ROLE_PERMISSIONS.get(
-            membership.role,
-            set(),
-        )
-
         return role_has_permission(membership,required_permission,)
 
 class IsOrganizationAdmin(BasePermission):

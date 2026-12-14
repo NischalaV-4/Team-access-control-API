@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     'health',
     'accounts', # this app is to manage the user accounts and authentication
     'organizations',
+    'projects',
     'rest_framework_simplejwt',
     'rest_framework_simplejwt.token_blacklist',
 ]
